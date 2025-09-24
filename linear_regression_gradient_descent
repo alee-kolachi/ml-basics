@@ -1,0 +1,164 @@
+# Generating dataset, creating splits, implementing gradient descent, polynomial features,
+# feature scaling, normal equation, and evaluating models.
+import numpy as np
+import matplotlib.pyplot as plt
+import pandas as pd
+from sklearn.model_selection import train_test_split
+from sklearn.preprocessing import StandardScaler
+from sklearn.metrics import mean_squared_error
+from math import sqrt   
+
+np.random.seed(42)
+
+def generate_polynomial_data(n_samples=200, degree=3, noise_std=20.0):
+    X = np.linspace(-5, 5, n_samples)
+    y_true = 0.5 * X**degree - 2*X**2 + 3*X + 10
+    noise = np.random.normal(0, noise_std, size=n_samples)
+    y = y_true + noise
+    return X.reshape(-1, 1), y, y_true
+
+X, y, y_true = generate_polynomial_data(n_samples=200, degree=3, noise_std=20.0)
+
+# Train/Validation/Test split (70/15/15)
+X_train, X_temp, y_train, y_temp = train_test_split(X, y, test_size=0.30, random_state=42)
+X_val, X_test, y_val, y_test = train_test_split(X_temp, y_temp, test_size=0.50, random_state=42)
+
+print(f"Sizes -> train: {len(X_train)}, val: {len(X_val)}, test: {len(X_test)}")
+
+# Feature mapping: polynomial features up to degree d
+def poly_features(X, degree):
+    X = X.reshape(-1,1)
+    poly = np.hstack([X**i for i in range(1, degree+1)])
+    return poly
+
+# Add bias term
+def add_bias(X):
+    return np.hstack([np.ones((X.shape[0],1)), X])
+
+# Feature scaling (fit on training set)
+scalers = {}
+def scale_features(X_train_poly, X_val_poly, X_test_poly):
+    scaler = StandardScaler()
+    X_train_scaled = scaler.fit_transform(X_train_poly)
+    X_val_scaled = scaler.transform(X_val_poly)
+    X_test_scaled = scaler.transform(X_test_poly)
+    return X_train_scaled, X_val_scaled, X_test_scaled, scaler
+
+# Vectorized cost (MSE) and gradient for linear regression
+def compute_cost(theta, X, y):
+    m = len(y)
+    preds = X.dot(theta)
+    cost = (1/(2*m)) * np.sum((preds - y.reshape(-1,1))**2)
+    return cost
+
+def gradient_descent(X, y, theta_init, alpha=0.01, num_iters=1000):
+    m = len(y)
+    theta = theta_init.copy()
+    J_history = np.zeros(num_iters)
+    for i in range(num_iters):
+        preds = X.dot(theta).reshape(-1,1)
+        error = preds - y.reshape(-1,1)
+        grad = (1/m) * X.T.dot(error)
+        theta = theta - alpha * grad
+        J_history[i] = compute_cost(theta, X, y)
+    return theta, J_history
+
+# Normal equation (closed-form)
+def normal_equation(X, y):
+    # theta = (X^T X)^(-1) X^T y
+    XtX = X.T.dot(X)
+    try:
+        theta = np.linalg.inv(XtX).dot(X.T).dot(y.reshape(-1,1))
+    except np.linalg.LinAlgError:
+        theta = np.linalg.pinv(XtX).dot(X.T).dot(y.reshape(-1,1))
+    return theta
+
+# --- Experiment: univariate linear regression (degree=1) with gradient descent for different learning rates ---
+degree = 1
+X_train_poly = poly_features(X_train, degree)
+X_val_poly = poly_features(X_val, degree)
+X_test_poly = poly_features(X_test, degree)
+
+X_train_scaled, X_val_scaled, X_test_scaled, scaler_deg1 = scale_features(X_train_poly, X_val_poly, X_test_poly)
+
+# Add bias
+X_train_final = add_bias(X_train_scaled)
+X_val_final = add_bias(X_val_scaled)
+X_test_final = add_bias(X_test_scaled)
+
+y_train_col = y_train.reshape(-1,1)
+y_val_col = y_val.reshape(-1,1)
+y_test_col = y_test.reshape(-1,1)
+
+theta_init = np.zeros((X_train_final.shape[1],1))
+
+learning_rates = [0.001, 0.01, 0.1]
+num_iters = 500
+
+results = {}
+plt.figure(figsize=(8,5))
+for lr in learning_rates:
+    theta_lr, J_hist = gradient_descent(X_train_final, y_train_col, theta_init, alpha=lr, num_iters=num_iters)
+    results[lr] = {"theta": theta_lr, "J": J_hist}
+    plt.plot(J_hist, label=f"lr={lr}")
+plt.xlabel("Iteration")
+plt.ylabel("Cost (1/2m * SSE)")
+plt.title("Cost vs Iterations (degree=1)")
+plt.legend()
+plt.show()
+
+# Show final training/validation RMSE for each learning rate
+rows = []
+for lr in learning_rates:
+    theta_lr = results[lr]["theta"]
+    train_preds = X_train_final.dot(theta_lr).flatten()
+    val_preds = X_val_final.dot(theta_lr).flatten()
+    train_rmse = sqrt(mean_squared_error(y_train, train_preds))
+    val_rmse = sqrt(mean_squared_error(y_val, val_preds))
+    rows.append({"learning_rate": lr, "train_RMSE": train_rmse, "val_RMSE": val_RMSE if 'val_RMSE' in locals() else val_rmse})
+
+# --- Polynomial models (degree 1 through 6): use GD on scaled poly features, compare validation RMSE ---
+deg_results = []
+for d in range(1,7):
+    X_train_poly = poly_features(X_train, d)
+    X_val_poly = poly_features(X_val, d)
+    X_test_poly = poly_features(X_test, d)
+    X_train_scaled, X_val_scaled, X_test_scaled, scaler = scale_features(X_train_poly, X_val_poly, X_test_poly)
+    X_train_final = add_bias(X_train_scaled)
+    X_val_final = add_bias(X_val_scaled)
+    X_test_final = add_bias(X_test_scaled)
+    theta_init = np.zeros((X_train_final.shape[1],1))
+    # use a reasonable lr and iterations (may need more for high-degree)
+    lr = 0.01
+    num_iters = 2000
+    theta_d, J_hist = gradient_descent(X_train_final, y_train_col, theta_init, alpha=lr, num_iters=num_iters)
+    # Evaluate
+    train_rmse = sqrt(mean_squared_error(y_train, X_train_final.dot(theta_d).flatten()))
+    val_rmse = sqrt(mean_squared_error(y_val, X_val_final.dot(theta_d).flatten()))
+    test_rmse = sqrt(mean_squared_error(y_test, X_test_final.dot(theta_d).flatten()))
+    deg_results.append({"degree": d, "train_RMSE": train_rmse, "val_RMSE": val_rmse, "test_RMSE": test_rmse})
+
+# --- Normal equation on a small subset (use degree 3 and 50 samples) ---
+d = 3
+X_small = X[:50]
+y_small = y[:50]
+X_small_poly = poly_features(X_small, d)
+X_small_final = add_bias(X_small_poly)
+theta_ne = normal_equation(X_small_final, y_small)
+# Solve the same with GD (on scaled features for fairness)
+# scale
+scaler_small = StandardScaler()
+X_small_scaled = scaler_small.fit_transform(X_small_poly)
+X_small_final_scaled = add_bias(X_small_scaled)
+theta_init = np.zeros((X_small_final_scaled.shape[1],1))
+theta_gd, J_hist_small = gradient_descent(X_small_final_scaled, y_small.reshape(-1,1), theta_init, alpha=0.01, num_iters=5000)
+# For comparison, transform normal-equation theta to scaled-space approximate by re-fitting unscaled GD to unscaled data
+theta_gd_unscaled, _ = gradient_descent(add_bias(X_small_poly), y_small.reshape(-1,1), np.zeros((X_small_final.shape[1],1)), alpha=0.000001, num_iters=20000)
+
+# Report
+ne_preds = X_small_final.dot(theta_ne).flatten()
+gd_preds_unscaled = add_bias(X_small_poly).dot(theta_gd_unscaled).flatten()
+ne_rmse = sqrt(mean_squared_error(y_small, ne_preds))
+gd_unscaled_rmse = sqrt(mean_squared_error(y_small, gd_preds_unscaled))
+
+print("Completed: splits created, gradient descent experiments run, polynomial comparisons and normal equation check done.")
